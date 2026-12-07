@@ -30,14 +30,16 @@ type BillService struct {
 	billItemRepo *repository.BillItemRepsitory
 	participantRepo *repository.ParticipantRepository
 	assignmentRepo *repository.ItemAssignmentRepository
+	authRepo *repository.PostgraseAuthRepository
 }
 
-func NewBillService(billRepo *repository.PostgraseBillsRepository, billItemRepo *repository.BillItemRepsitory, participantRepo *repository.ParticipantRepository, assignmentRepo *repository.ItemAssignmentRepository) *BillService {
+func NewBillService(billRepo *repository.PostgraseBillsRepository, billItemRepo *repository.BillItemRepsitory, participantRepo *repository.ParticipantRepository, assignmentRepo *repository.ItemAssignmentRepository, authRepo *repository.PostgraseAuthRepository) *BillService {
 	return &BillService{
 		billRepo: billRepo,
 		billItemRepo: billItemRepo,
 		participantRepo: participantRepo,
 		assignmentRepo: assignmentRepo,
+		authRepo: authRepo,
 	}
 }
 
@@ -203,6 +205,7 @@ func (s *BillService) CreateBillAfterValidasi(ctx context.Context, FixBill *mode
 	}
 
 	allocatedByItem := make(map[int]int64)
+	var grandSubtotal int64
 
 	for i, input := range FixBill.Assignments {
 		item := FixBill.Items[input.ItemIndex]
@@ -238,8 +241,49 @@ func (s *BillService) CreateBillAfterValidasi(ctx context.Context, FixBill *mode
 				AmountDue: amountDue,
 			},
 		)
-		participantResult.TotalDue += amountDue
+		participantResult.Subtotal += amountDue 
+		grandSubtotal += amountDue
 	}
 
+	extra := FixBill.Bill.TaxAmount + FixBill.Bill.ServiceAmount - FixBill.Bill.DiscountAmount
+	
+
+	var allocatedExtra int64
+	lastIdx := -1
+	for i := range result {
+		if result[i].Subtotal > 0 {
+			lastIdx = i
+		}
+	}
+
+	for i := range result {
+		if result[i].Subtotal == 0 {
+			result[i].TotalDue = 0 
+			continue
+		}
+		var share int64
+		if i == lastIdx {
+			share = extra - allocatedExtra
+		} else {
+			share = extra * result[i].Subtotal / grandSubtotal
+		}
+		allocatedExtra += share
+	
+		result[i].TaxServiceShare = share // field baru (opsional, untuk ditampilkan)
+		result[i].TotalDue = result[i].Subtotal + share
+	}
 return result, nil
+}
+
+
+func (s *BillService) DeleteBill(ctx context.Context, billID, userID uuid.UUID) error {
+
+	_, err := s.authRepo.GetByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("user id tidak memiliki hak untuk menghapus bill tersebut")
+	}
+	if err := s.billRepo.DeleteBills(ctx, billID); err != nil {
+		return  fmt.Errorf("gagal menghapus bills: %w", err)
+	}
+	return nil
 }

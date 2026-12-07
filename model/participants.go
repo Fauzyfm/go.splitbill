@@ -18,5 +18,7 @@ type ParticipantBillItem struct {
 type ParticipantBill struct {
 	Participant Participant `json:"participant"`
 	Items []ParticipantBillItem `json:"items"`
-	TotalDue int64 `json:"total_due"`
+	Subtotal int64 `json:"subtotal"`
+	TaxServiceShare int64
+	TotalDue	int64
 }

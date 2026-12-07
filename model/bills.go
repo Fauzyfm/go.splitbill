@@ -51,3 +51,4 @@ type BillAfterValidasi struct {
 	Participants []Participant	`jaon:"participants"`
 	Assignments []ItemAssignmentInput `json:"assignments"`
 }
+

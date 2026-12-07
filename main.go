@@ -83,7 +83,7 @@ func main() {
 
 	// Bills Depedency
 	billRepo := repository.NewPostgraseBillsRepository(db)
-	billService := service.NewBillService(billRepo, billItemRepo, participantRepo, assignmentRepo)
+	billService := service.NewBillService(billRepo, billItemRepo, participantRepo, assignmentRepo, authRepo)
 	billHandler := handler.NewBillsHandler(billService)
 
 
@@ -99,6 +99,7 @@ func main() {
 
 	// bill api
 	bill := api.Group("/bill", middleware.AuthRequired)
+	bill.Delete("/:bill_id", billHandler.DeleteBill)
 	bill.Post("/ocr", billHandler.SendImageForOcr)
 	bill.Post("/save-bill", billHandler.SaveBill)
 

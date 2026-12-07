@@ -1,11 +1,13 @@
 package handler
 
 import (
-	"gosplitbill/service"
 	"gosplitbill/model"
+	"gosplitbill/service"
+
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 )
 
 
@@ -91,3 +93,28 @@ func (h *BillsHandler) SaveBill(c *fiber.Ctx) error {
     })
 }
 
+func (h *BillsHandler) DeleteBill(c *fiber.Ctx) error {
+	BillID := c.Params("bill_id")
+	userID := GetUserID(c)
+
+
+	parseBillID, err := uuid.Parse(BillID)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "gagal parse bill id",
+		})
+	}
+	if err := h.billService.DeleteBill(c.Context(), parseBillID, userID); err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": err.Error(),
+		})
+	}
+
+	return c.Status(200).JSON(fiber.Map{
+		"success": true,
+		"message": "Bill berhasil dihapus",
+	})
+
+}
