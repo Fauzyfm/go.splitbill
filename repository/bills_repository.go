@@ -9,6 +9,12 @@ import (
 	"github.com/google/uuid"
 )
 
+type BillRepository interface {
+	CreateBill(ctx context.Context, bill *model.Bill) error
+	DeleteBills(ctx context.Context, billID uuid.UUID) error
+	BillInformation(ctx context.Context, userID, billID uuid.UUID) ([]model.BillInformations, error)
+}
+
 type PostgraseBillsRepository struct {
 	db *sql.DB
 }
@@ -68,4 +74,111 @@ func(r *PostgraseBillsRepository) DeleteBills(ctx context.Context, billID uuid.U
 	return nil
 }
 
-// func(r *PostgraseBillsRepository) BillInformation(ctx context.Context, userID, billID uuid.UUID) 
+func(r *PostgraseBillsRepository) BillInformation(ctx context.Context, userID, billID uuid.UUID) ([]model.BillInformations, error) {
+	query := `
+	WITH item_weight AS (
+		SELECT ia.item_id, SUM(ia.weight) as total_weight
+		FROM item_assignments ia
+		JOIN bill_items bi ON bi.id = ia.item_id
+		WHERE bi.bill_id = $1
+		GROUP BY ia.item_id
+	),
+	detail AS (
+		SELECT
+        u.name  AS user_name,
+        b.id    AS bill_id,
+        b.tax_amount,
+        b.service_amount,
+        b.discount_amount,
+        b.status,
+        bi.name AS item_name,
+        bi.qty,
+        bi.unit_price,
+        bi.qty * bi.unit_price AS total_unit,
+        p.id    AS participant_id,
+        p.name  AS participant_name,
+        ia.weight,
+        (bi.qty * bi.unit_price * ia.weight / iw.total_weight) AS subtotal,
+        b.created_at 
+		FROM users u
+		INNER JOIN bills b             ON u.id = b.user_id
+		INNER JOIN bill_items bi       ON b.id = bi.bill_id
+		INNER JOIN participants p      ON b.id = p.bill_id
+		INNER JOIN item_assignments ia ON bi.id = ia.item_id AND p.id = ia.participant_id
+		INNER JOIN item_weight iw      ON iw.item_id = bi.id
+		WHERE u.id = $2
+		AND b.id = $3
+	),
+	per_participant AS (    
+		SELECT
+			participant_id,
+			participant_name,
+			MAX(tax_amount + service_amount - discount_amount) AS extra,
+			SUM(subtotal) AS subtotal
+		FROM detail
+		GROUP BY participant_id, participant_name
+	),
+	allocated AS (
+		SELECT
+			pp.*,
+			(pp.extra * pp.subtotal / SUM(pp.subtotal) OVER ()) AS base_share,
+			ROW_NUMBER() OVER (ORDER BY pp.participant_id DESC) AS rn_last
+		FROM per_participant pp
+	),
+	final AS (
+	    SELECT
+        participant_id,
+        participant_name,
+        subtotal,
+        base_share
+          + CASE WHEN rn_last = 1
+                 THEN extra - SUM(base_share) OVER ()
+                 ELSE 0 END AS tax_service_share,
+        subtotal + base_share
+          + CASE WHEN rn_last = 1
+                 THEN extra - SUM(base_share) OVER ()
+                 ELSE 0 END AS total_due
+  	  FROM allocated
+	)
+	SELECT
+		f.participant_name,
+		d.item_name,
+		d.qty,
+		d.unit_price,
+		d.total_unit,
+		d.weight,
+		ROUND(d.subtotal, 2)          AS item_amount_due,
+		ROUND(f.subtotal, 2)          AS participant_subtotal,
+		ROUND(f.tax_service_share, 0) AS tax_service_share,
+		ROUND(f.total_due, 0)         AS total_due,
+		d.created_at 
+	FROM final f
+	JOIN detail d ON d.participant_id = f.participant_id
+	ORDER BY f.participant_name, d.item_name;
+	`
+
+
+	rows, err := r.db.QueryContext(ctx, query, billID, userID, billID)
+	if err != nil {
+		return []model.BillInformations{}, fmt.Errorf("gagal mengambil data :%w", err)
+	}
+
+	defer rows.Close()
+
+	var BillInfo []model.BillInformations
+	for rows.Next() {
+		var data model.BillInformations
+		if err := rows.Scan(&data.ParticipantName, &data.ItemName, &data.Qty, &data.UnitPrice, &data.TotalUnit, &data.Weight, &data.ItemAmountDue, &data.ParticipantSubtotal, &data.TaxServiceShare, &data.TotalDue, &data.CreatedAt); err != nil {
+			return []model.BillInformations{}, fmt.Errorf("gagal membaca data bill information: %w", err)
+		}
+
+		BillInfo = append(BillInfo, data)
+	}
+
+	if err := rows.Err(); err != nil {
+		return []model.BillInformations{}, fmt.Errorf("error saat iterasi data bills: %w", err)
+	}
+
+	return BillInfo, nil
+
+}

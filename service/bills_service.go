@@ -287,3 +287,14 @@ func (s *BillService) DeleteBill(ctx context.Context, billID, userID uuid.UUID) 
 	}
 	return nil
 }
+
+
+func (s *BillService) GetBillInformations(ctx context.Context, billID, userID uuid.UUID) ([]model.BillInformations, error) {
+	_, err := s.authRepo.GetByID(ctx, userID)
+	if err != nil {
+		return []model.BillInformations{}, fmt.Errorf("user id tidak memiliki hak untuk menghapus bill tersebut")
+	}
+
+	return s.billRepo.BillInformation(ctx, userID, billID)
+}
+

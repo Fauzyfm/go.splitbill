@@ -99,6 +99,7 @@ func main() {
 
 	// bill api
 	bill := api.Group("/bill", middleware.AuthRequired)
+	bill.Get("/:bill_id", billHandler.GetBillInformations)
 	bill.Delete("/:bill_id", billHandler.DeleteBill)
 	bill.Post("/ocr", billHandler.SendImageForOcr)
 	bill.Post("/save-bill", billHandler.SaveBill)

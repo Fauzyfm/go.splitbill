@@ -52,3 +52,19 @@ type BillAfterValidasi struct {
 	Assignments []ItemAssignmentInput `json:"assignments"`
 }
 
+
+
+// bill information return
+type BillInformations struct {
+	ParticipantName string `json:"participant_name"`
+	ItemName string `json:"item_name"`
+	Qty	int `json:"qty"`
+	UnitPrice int64 `json:"unit_price"`
+	TotalUnit int64 `json:"total_unit"`
+	Weight int `json:"weight"`
+	ItemAmountDue float64  `json:"item_amount_due"`
+	ParticipantSubtotal float64  `json:"participant_subtotal"`
+	TaxServiceShare float64  `json:"tax_service_share"`
+	TotalDue float64  `json:"total_due"`
+	CreatedAt time.Time `json:"created_at"`
+}

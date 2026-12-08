@@ -118,3 +118,29 @@ func (h *BillsHandler) DeleteBill(c *fiber.Ctx) error {
 	})
 
 }
+
+func (h *BillsHandler) GetBillInformations(c *fiber.Ctx) error {
+	BillID := c.Params("bill_id")
+	userID := GetUserID(c)
+
+	parseBillID, err := uuid.Parse(BillID)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "gagal parse bill id",
+		})
+	}
+
+	data, err := h.billService.GetBillInformations(c.Context(), parseBillID, userID)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": err.Error(),
+		})
+	}
+	return c.Status(200).JSON(fiber.Map{
+		"success": true,
+		"data": data,
+	})
+
+}
