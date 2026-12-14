@@ -298,3 +298,20 @@ func (s *BillService) GetBillInformations(ctx context.Context, billID, userID uu
 	return s.billRepo.BillInformation(ctx, userID, billID)
 }
 
+func (s *BillService) UpdateBill(ctx context.Context, billID, userID uuid.UUID, billUpdate model.BillAfterValidasi) error {
+	_, err := s.authRepo.GetByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("user id tidak memiliki hak untuk menghapus bill tersebut")
+	}
+
+	return s.billRepo.UpdateBill(ctx, userID, billID, billUpdate)
+}
+
+func (s *BillService) GetAllBills(ctx context.Context, userID uuid.UUID) ([]model.Bill, error) {
+	_, err := s.authRepo.GetByID(ctx, userID)
+	if err != nil {
+		return []model.Bill{}, fmt.Errorf("user id tidak memiliki hak untuk menghapus bill tersebut")
+	}
+
+	return s.billRepo.GetAllBills(ctx, userID)
+}

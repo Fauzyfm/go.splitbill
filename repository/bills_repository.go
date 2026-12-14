@@ -13,6 +13,8 @@ type BillRepository interface {
 	CreateBill(ctx context.Context, bill *model.Bill) error
 	DeleteBills(ctx context.Context, billID uuid.UUID) error
 	BillInformation(ctx context.Context, userID, billID uuid.UUID) ([]model.BillInformations, error)
+	UpdateBill(ctx context.Context, userID, billID uuid.UUID, billUpdate model.BillAfterValidasi) (retErr error)
+	GetAllBills(ctx context.Context, userID uuid.UUID) ([]model.Bill, error)
 }
 
 type PostgraseBillsRepository struct {
@@ -180,5 +182,166 @@ func(r *PostgraseBillsRepository) BillInformation(ctx context.Context, userID, b
 	}
 
 	return BillInfo, nil
+
+}
+
+func(r *PostgraseBillsRepository) UpdateBill(ctx context.Context, userID, billID uuid.UUID, billUpdate model.BillAfterValidasi) (retErr error) {
+	for _, assignment := range billUpdate.Assignments {
+		if assignment.ItemIndex < 0 || assignment.ItemIndex >= len(billUpdate.Items) {
+			return fmt.Errorf("item index tidak valid")
+		}
+		if assignment.ParticipantIndex < 0 || assignment.ParticipantIndex >= len(billUpdate.Participants) {
+			return fmt.Errorf("participant index tidak valid")
+		}
+		if assignment.Weight <= 0 {
+			return fmt.Errorf("Weight harus lebih besar dari 0")
+		}
+	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("gagal memulai update transaksi bill: %w", err)
+	}
+
+	defer func() {
+		if retErr != nil {
+			if rollbackErr := tx.Rollback(); rollbackErr != nil && rollbackErr != sql.ErrTxDone {
+				retErr = fmt.Errorf("%w (rollback gagal: %v)", retErr, rollbackErr)
+			}
+		}
+	}()
+
+	const updateBillQuery = `
+		UPDATE bills
+		SET title = $3,
+			tax_amount = $4,
+			service_amount = $5,
+			discount_amount = $6,
+			receipt_total = $7,
+			receipt_image_path = $8,
+			ocr_raw_text = $9
+		WHERE id = $1 AND user_id = $2
+		RETURNING id
+	`
+
+	var updateBillID uuid.UUID
+	err = tx.QueryRowContext(
+		ctx,
+		updateBillQuery,
+		billID,
+		userID,
+		billUpdate.Bill.Title,
+		billUpdate.Bill.TaxAmount,
+		billUpdate.Bill.ServiceAmount,
+		billUpdate.Bill.DiscountAmount,
+		billUpdate.Bill.ReceiptTotal,
+		billUpdate.Bill.ReceiptImagePath,
+		billUpdate.Bill.OcrRawText,
+	).Scan(&updateBillID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("bill tidak ditemukan atau tidak memiliki akses")
+		}
+		return fmt.Errorf("gagal memperbarui bill: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM bill_items WHERE bill_id = $1`, billID); err != nil {
+		return fmt.Errorf("gagal menghapus item lama: %w", err)
+	}
+    if _, err := tx.ExecContext(ctx, `DELETE FROM participants WHERE bill_id = $1`, billID); err != nil {
+        return fmt.Errorf("gagal menghapus participant lama: %w", err)
+    }
+
+	itemIDs := make([]uuid.UUID, len(billUpdate.Items))
+	const insertItemQuery = `
+		INSERT INTO bill_items (bill_id, name, qty, unit_price)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id
+	`
+
+	for i, item := range billUpdate.Items {
+		if err := tx.QueryRowContext(
+			ctx,
+			insertItemQuery,
+			billID,
+			item.NameItem,
+			item.Qty,
+			item.ItemPrice,
+		).Scan(&itemIDs[i]); err != nil {
+			return fmt.Errorf("gagal menyimpan item: %w", err)
+		} 
+	}
+
+	    participantIDs := make([]uuid.UUID, len(billUpdate.Participants))
+    const insertParticipantQuery = `
+        INSERT INTO participants (bill_id, name)
+        VALUES ($1, $2)
+        RETURNING id
+    `
+    for i, participant := range billUpdate.Participants {
+        if err := tx.QueryRowContext(
+            ctx,
+            insertParticipantQuery,
+            billID,
+            participant.Name,
+        ).Scan(&participantIDs[i]); err != nil {
+            return fmt.Errorf("gagal menyimpan participant: %w", err)
+        }
+    }
+
+    const insertAssignmentQuery = `
+        INSERT INTO item_assignments (item_id, participant_id, weight)
+        VALUES ($1, $2, $3)
+    `
+    for _, assignment := range billUpdate.Assignments {
+        if _, err := tx.ExecContext(
+            ctx,
+            insertAssignmentQuery,
+            itemIDs[assignment.ItemIndex],
+            participantIDs[assignment.ParticipantIndex],
+            assignment.Weight,
+        ); err != nil {
+            return fmt.Errorf("gagal menyimpan assignment: %w", err)
+        }
+    }
+
+    if err := tx.Commit(); err != nil {
+        return fmt.Errorf("gagal menyelesaikan transaksi update bill: %w", err)
+    }
+
+    return nil
+
+}
+
+func(r *PostgraseBillsRepository) GetAllBills(ctx context.Context, userID uuid.UUID) ([]model.Bill, error) {
+	query := `
+		SELECT id, title, tax_amount, service_amount, discount_amount, receipt_total, receipt_image_path , ocr_raw_text, status, created_at, updated_at  
+		FROM bills
+		WHERE user_id = $1
+	`
+
+	rows, err := r.db.QueryContext(ctx, query, userID)
+	if err != nil {
+		return []model.Bill{},fmt.Errorf("gagal mengambil data: %w", err)
+	}
+
+	defer rows.Close()
+
+
+	var bills []model.Bill
+	for rows.Next() {
+		var data model.Bill
+		if err := rows.Scan(&data.ID, &data.Title, &data.TaxAmount, &data.ServiceAmount, &data.DiscountAmount, &data.ReceiptTotal, &data.ReceiptImagePath, &data.OcrRawText, &data.Status, &data.CreatedAt, &data.UpdateAt); err != nil {
+			return []model.Bill{}, fmt.Errorf("gagal membaca data bill : %w", err)
+		}
+
+		bills = append(bills, data)
+	}
+
+	if err := rows.Err(); err != nil {
+		return []model.Bill{}, fmt.Errorf("error saat iterasi data bill : %w", err)
+	}
+
+	return bills, nil
 
 }

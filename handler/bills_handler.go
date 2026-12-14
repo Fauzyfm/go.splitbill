@@ -144,3 +144,67 @@ func (h *BillsHandler) GetBillInformations(c *fiber.Ctx) error {
 	})
 
 }
+
+
+// endpoint put : /api/v1/bill/:bill_id
+func (h *BillsHandler) UpdateBill(c *fiber.Ctx) error {
+	billID := c.Params("bill_id")
+	userID := GetUserID(c)
+
+	parseBillID, err := uuid.Parse(billID)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "gagal parse bill id",
+		})
+	}
+
+
+	var input model.BillAfterValidasi
+	if err := c.BodyParser(&input); err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "Format tidak sesuai",
+		})
+	}
+
+	if err := h.billService.UpdateBill(c.Context(), parseBillID, userID, input); err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": err.Error(),
+		})
+	}
+
+	return c.Status(200).JSON(fiber.Map{
+		"success": true,
+		"message": "data berhasil di Upadate",
+	})
+}
+
+
+// enpoint get : /api/v1/bill
+func (h *BillsHandler) GetAllBills(c *fiber.Ctx) error {
+	userID := GetUserID(c)
+
+	bills, err := h.billService.GetAllBills(c.Context(), userID)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": err.Error(),
+		})
+	}
+
+	if len(bills) <= 0 {
+		return c.Status(404).JSON(fiber.Map{
+			"success": true,
+			"message": "Data kosong, kamu belum membuat split bill",
+			"data": bills,
+		})
+	}
+
+	return c.Status(200).JSON(fiber.Map{
+		"success": true,
+		"message": "data berhasil didapatkan",
+		"data": bills,
+	})
+}
